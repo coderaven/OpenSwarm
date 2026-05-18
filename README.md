@@ -101,6 +101,7 @@ The setup wizard walks you through everything, but you'll need at least one of t
 
 - `OPENAI_API_KEY` - For GPT 5.5 and Sora video generation
 - `ANTHROPIC_API_KEY` - For Claude models
+- OpenClaw Responses proxy - Set `DEFAULT_MODEL=openclaw/<provider>/<model>` to let OpenClaw handle provider auth, including supported OAuth/subscription flows such as OpenAI Codex.
 
 **Optional superpowers:**
 
@@ -144,6 +145,15 @@ docker-compose up --build
 ```bash
 python server.py           # Runs on localhost:8080
 ```
+
+**OpenClaw-backed model routing:**
+
+```bash
+# Example: use OpenClaw's OpenAI Codex OAuth/subscription auth instead of an OpenAI API key
+DEFAULT_MODEL=openclaw/openai-codex/gpt-5.5 python server.py
+```
+
+When an OpenClaw model is selected, `server.py` mounts Agency Swarm's `/openclaw/v1` Responses proxy and uses OpenClaw for upstream provider auth/refresh. If you already run OpenClaw separately, set `OPENCLAW_AUTOSTART=false` plus `OPENCLAW_HOST`, `OPENCLAW_PORT`, and `OPENCLAW_GATEWAY_TOKEN` as needed.
 
 ---
 
