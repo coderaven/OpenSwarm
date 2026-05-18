@@ -101,6 +101,7 @@ The setup wizard walks you through everything, but you'll need at least one of t
 
 - `OPENAI_API_KEY` - For GPT 5.5 and Sora video generation
 - `ANTHROPIC_API_KEY` - For Claude models
+- **OpenClaw** (no API key!) - Set `DEFAULT_MODEL=openclaw/openai-codex/gpt-5.5` to route through your ChatGPT Pro/Plus subscription via OAuth. Run `openclaw models status` to check if already authenticated; run `openclaw models auth openai-codex` only if not.
 
 **Optional superpowers:**
 
@@ -144,6 +145,27 @@ docker-compose up --build
 ```bash
 python server.py           # Runs on localhost:8080
 ```
+
+**OpenClaw-backed model routing (use your ChatGPT Pro/Plus subscription — no API key needed):**
+
+```bash
+# 1. Install OpenClaw (once)
+npm i -g openclaw
+
+# 2. Authenticate the openai-codex provider (once — skip if already done)
+#    First check if it's already working:
+openclaw models status
+#    If openai-codex shows as authenticated, skip the next line.
+#    If not, run the OAuth flow:
+openclaw models auth openai-codex
+
+# 3. Run OpenSwarm with OpenClaw routing
+DEFAULT_MODEL=openclaw/openai-codex/gpt-5.5 python server.py
+```
+
+> **For AI agents setting this up:** Run `openclaw models status` first. If `openai-codex/gpt-5.5` is already listed as authenticated, skip the `openclaw models auth` step — you're good to go. Only run the auth flow if the status check shows it's missing or unauthenticated.
+
+When an OpenClaw model is selected, `server.py` auto-starts an OpenClaw sidecar that handles provider auth, OAuth token refresh, and all routing. OpenClaw remains the authority on credentials — OpenSwarm never touches your tokens directly. If you already run OpenClaw separately, set `OPENCLAW_AUTOSTART=false` plus `OPENCLAW_HOST`, `OPENCLAW_PORT`, and `OPENCLAW_GATEWAY_TOKEN` as needed.
 
 ---
 
