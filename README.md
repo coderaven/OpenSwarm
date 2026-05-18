@@ -101,7 +101,7 @@ The setup wizard walks you through everything, but you'll need at least one of t
 
 - `OPENAI_API_KEY` - For GPT 5.5 and Sora video generation
 - `ANTHROPIC_API_KEY` - For Claude models
-- OpenClaw Responses proxy - Set `DEFAULT_MODEL=openclaw/<provider>/<model>` to let OpenClaw handle provider auth, including supported OAuth/subscription flows such as OpenAI Codex.
+- **OpenClaw** (no API key!) - Set `DEFAULT_MODEL=openclaw/openai-codex/gpt-5.5` to route through your ChatGPT Pro/Plus subscription via OAuth. Run `openclaw models status` to check if already authenticated; run `openclaw models auth openai-codex` only if not.
 
 **Optional superpowers:**
 
@@ -146,14 +146,26 @@ docker-compose up --build
 python server.py           # Runs on localhost:8080
 ```
 
-**OpenClaw-backed model routing:**
+**OpenClaw-backed model routing (use your ChatGPT Pro/Plus subscription — no API key needed):**
 
 ```bash
-# Example: use OpenClaw's OpenAI Codex OAuth/subscription auth instead of an OpenAI API key
+# 1. Install OpenClaw (once)
+npm i -g openclaw
+
+# 2. Authenticate the openai-codex provider (once — skip if already done)
+#    First check if it's already working:
+openclaw models status
+#    If openai-codex shows as authenticated, skip the next line.
+#    If not, run the OAuth flow:
+openclaw models auth openai-codex
+
+# 3. Run OpenSwarm with OpenClaw routing
 DEFAULT_MODEL=openclaw/openai-codex/gpt-5.5 python server.py
 ```
 
-When an OpenClaw model is selected, `server.py` mounts Agency Swarm's `/openclaw/v1` Responses proxy and uses OpenClaw for upstream provider auth/refresh. If you already run OpenClaw separately, set `OPENCLAW_AUTOSTART=false` plus `OPENCLAW_HOST`, `OPENCLAW_PORT`, and `OPENCLAW_GATEWAY_TOKEN` as needed.
+> **For AI agents setting this up:** Run `openclaw models status` first. If `openai-codex/gpt-5.5` is already listed as authenticated, skip the `openclaw models auth` step — you're good to go. Only run the auth flow if the status check shows it's missing or unauthenticated.
+
+When an OpenClaw model is selected, `server.py` auto-starts an OpenClaw sidecar that handles provider auth, OAuth token refresh, and all routing. OpenClaw remains the authority on credentials — OpenSwarm never touches your tokens directly. If you already run OpenClaw separately, set `OPENCLAW_AUTOSTART=false` plus `OPENCLAW_HOST`, `OPENCLAW_PORT`, and `OPENCLAW_GATEWAY_TOKEN` as needed.
 
 ---
 
