@@ -13,7 +13,7 @@ class OpenClawModelConfigTests(unittest.TestCase):
             os.environ,
             {
                 "DEFAULT_MODEL": "openclaw/openai-codex/gpt-5.5",
-                "OPENCLAW_PROXY_PORT": "8080",
+                "OPENCLAW_PORT": "18790",
             },
             clear=False,
         ):
@@ -24,7 +24,7 @@ class OpenClawModelConfigTests(unittest.TestCase):
             self.assertEqual(
                 os.environ["OPENCLAW_PROVIDER_MODEL"], "openai-codex/gpt-5.5"
             )
-            self.assertEqual(getattr(model, "model", None), "openclaw:main")
+            self.assertEqual(getattr(model, "model", None), "openclaw")
             self.assertEqual(
                 getattr(model, "_agency_swarm_usage_model_name", None),
                 "openai-codex/gpt-5.5",

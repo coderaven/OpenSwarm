@@ -14,18 +14,19 @@ def get_default_model(fallback: str = "gpt-5.2"):
 
 
 def is_openai_provider() -> bool:
-    """Return True when the configured provider supports OpenAI Responses settings.
+    """Return True when the configured provider supports native OpenAI Responses extras.
 
     OpenAI model IDs never contain a slash (e.g. 'gpt-5.2', 'o3').
-    Any 'provider/model' string (e.g. 'anthropic/claude-sonnet-4-6',
-    'litellm/gemini/gemini-3-flash') is treated as a LiteLLM-routed model.
+    Any 'provider/model' string is treated as a LiteLLM-routed model.
 
-    The OpenClaw proxy exposes an OpenAI Responses-compatible endpoint, so it
-    can also use OpenAI-specific ModelSettings such as reasoning controls.
+    OpenClaw routes are excluded: OpenClaw owns thinking/reasoning internally and
+    does not accept the `reasoning` field in the Responses request body.  Passing
+    it causes a 400 'Unrecognized keys' error from the upstream provider.
     """
-    return _is_openclaw_model(os.getenv("DEFAULT_MODEL", "")) or "/" not in os.getenv(
-        "DEFAULT_MODEL", ""
-    )
+    raw = os.getenv("DEFAULT_MODEL", "")
+    if _is_openclaw_model(raw):
+        return False
+    return "/" not in raw
 
 
 def is_openclaw_provider() -> bool:
@@ -67,19 +68,12 @@ def _is_openclaw_model(model: str) -> bool:
 def _resolve_openclaw(model: str):
     normalized = (model or "").strip()
     provider_model = None
-    proxy_model = None
+    proxy_model = OPENCLAW_DEFAULT_ALIAS
 
     if normalized.startswith(OPENCLAW_MODEL_PREFIX):
         provider_model = normalized[len(OPENCLAW_MODEL_PREFIX) :].strip()
-        proxy_model = (
-            os.getenv("OPENCLAW_DEFAULT_MODEL", OPENCLAW_PROXY_ALIAS).strip()
-            or OPENCLAW_PROXY_ALIAS
-        )
     elif normalized == OPENCLAW_DEFAULT_ALIAS:
-        proxy_model = (
-            os.getenv("OPENCLAW_DEFAULT_MODEL", OPENCLAW_PROXY_ALIAS).strip()
-            or OPENCLAW_PROXY_ALIAS
-        )
+        provider_model = os.getenv("OPENCLAW_PROVIDER_MODEL", "").strip() or None
     else:
         proxy_model = normalized
 
@@ -87,10 +81,78 @@ def _resolve_openclaw(model: str):
         os.environ.setdefault("OPENCLAW_PROVIDER_MODEL", provider_model)
 
     try:
-        from agency_swarm.integrations.openclaw import (
-            build_openclaw_responses_model,
-        )  # noqa: PLC0415
-
-        return build_openclaw_responses_model(model=proxy_model)
+        return _build_openclaw_gateway_model(
+            proxy_model=proxy_model,
+            provider_model=provider_model,
+        )
     except ImportError:
         return model
+
+
+def _build_openclaw_gateway_model(proxy_model: str, provider_model: str | None):
+    """Build a Responses model that talks to OpenClaw's gateway directly.
+
+    OpenClaw's `/v1/responses` endpoint keeps `model` as an agent selector
+    (`openclaw` or `openclaw/<agent>`). Provider routing is selected with the
+    `x-openclaw-model` header, so OpenClaw can still own provider auth and token
+    refresh for OAuth-backed providers such as `openai-codex`.
+
+    The OpenClaw schema validates the request body strictly and does not accept
+    the `include` or `text` fields that the openai-agents SDK sends by default.
+    We patch the AsyncOpenAI client's http transport to strip those keys before
+    the request is sent.
+    """
+    from agents.models.openai_responses import OpenAIResponsesModel  # noqa: PLC0415
+    from openai import AsyncOpenAI  # noqa: PLC0415
+    import httpx  # noqa: PLC0415
+
+    port = os.getenv("OPENCLAW_PORT", "18789").strip() or "18789"
+    host = os.getenv("OPENCLAW_HOST", "127.0.0.1").strip() or "127.0.0.1"
+    token = os.getenv("OPENCLAW_GATEWAY_TOKEN", "openclaw-local-token").strip()
+    base_url = os.getenv("OPENCLAW_RESPONSES_BASE_URL", f"http://{host}:{port}/v1")
+
+    default_headers = {}
+    if provider_model:
+        default_headers["x-openclaw-model"] = provider_model
+
+    # Strip SDK-added fields that OpenClaw's strict schema rejects.
+    _OPENCLAW_STRIP_KEYS = frozenset({"include", "text", "reasoning"})
+
+    class _OpenClawTransport(httpx.AsyncHTTPTransport):
+        """Intercept Responses requests and strip OpenClaw-incompatible keys."""
+
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            import json as _json  # noqa: PLC0415
+
+            if request.method == "POST" and b"/v1/responses" in request.url.raw_path:
+                try:
+                    body = _json.loads(request.content)
+                    modified = {k: v for k, v in body.items() if k not in _OPENCLAW_STRIP_KEYS}
+                    if modified != body:
+                        new_content = _json.dumps(modified).encode()
+                        headers = dict(request.headers)
+                        headers["content-length"] = str(len(new_content))
+                        request = httpx.Request(
+                            method=request.method,
+                            url=request.url,
+                            headers=headers,
+                            content=new_content,
+                        )
+                except Exception:
+                    pass  # leave request unmodified on parse failure
+            return await super().handle_async_request(request)
+
+    client = AsyncOpenAI(
+        base_url=base_url,
+        api_key=token,
+        default_headers=default_headers,
+        http_client=httpx.AsyncClient(
+            transport=_OpenClawTransport(),
+            timeout=120.0,
+        ),
+    )
+    responses_model = OpenAIResponsesModel(model=proxy_model, openai_client=client)
+    if provider_model:
+        responses_model._agency_swarm_usage_model_name = provider_model
+        responses_model._agency_swarm_default_model_name = provider_model.rpartition("/")[2]
+    return responses_model
